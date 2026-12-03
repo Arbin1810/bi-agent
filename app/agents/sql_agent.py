@@ -3,6 +3,7 @@ from typing import ClassVar
 
 from app.agents.base_agent import BaseAgent
 from app.data.connectors import DataFrameSQLExecutor, db
+from app.tenancy.isolation import assert_dataframe_belongs_to_tenant
 from app.utils.sql_safety import is_safe_sql
 from config.prompts import SQL_GENERATION_PROMPT
 
@@ -18,6 +19,11 @@ class SQLAgent(BaseAgent):
         self.log("Generating SQL investigation plan")
 
         if state.get("dataframe") is not None:
+            # Phase B2: reject a cross-tenant DataFrame before any query
+            # runs. Non-strict mode: unstamped frames are allowed under
+            # the current tenant scope (existing tests + legacy path),
+            # but a frame explicitly stamped for another tenant raises.
+            assert_dataframe_belongs_to_tenant(state["dataframe"], strict_fingerprint=False)
             executor = DataFrameSQLExecutor(state["dataframe"], table_name="transactions")
             state["_executor"] = executor
             dialect = "sqlite"
@@ -110,9 +116,6 @@ class SQLAgent(BaseAgent):
         t_str = f"{y:04d}-{m:02d}"
         b_str = f"{base[0]:04d}-{base[1]:02d}"
 
-        # Delivery 3 (R6): expose completed-order revenue alongside gross
-        # revenue. AnalysisAgent picks which KPI to report based on intent.
-        # `total_rev` (gross) is unchanged so existing consumers keep working.
         sql = f"""
         SELECT strftime('%Y-%m', date) AS month,
                COUNT(*) AS txn_count,

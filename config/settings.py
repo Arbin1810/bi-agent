@@ -41,5 +41,18 @@ class Settings(BaseSettings):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
+    # ----- Phase B: multi-tenancy (additive) -----
+    @property
+    def tenants_dir(self) -> Path:
+        """
+        Root for per-tenant data. The DEFAULT_TENANT_ID ('default')
+        does NOT use this directory — it maps to the legacy paths
+        (data/transactions.csv, storage/reports/, storage/charts/)
+        so existing tests and scripts are unaffected.
+        """
+        p = Path(self.storage_path) / "tenants"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
 
 settings = Settings()

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from pathlib import Path
 
 import matplotlib
 import numpy as np
@@ -12,15 +13,28 @@ from app.utils.logger import logger
 from config.settings import settings
 
 
-def _save(fig, prefix: str) -> str:
+def _save(fig, prefix: str, output_dir: Path | None = None) -> str:
+    target = Path(output_dir) if output_dir is not None else settings.charts_dir
+    target.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
-    path = settings.charts_dir / f"{prefix}_{ts}.png"
+    path = target / f"{prefix}_{ts}.png"
     fig.savefig(path, bbox_inches="tight", dpi=100)
     plt.close(fig)
     return str(path)
 
 
-def generate_charts(df: pd.DataFrame, question: str = "") -> list[dict]:
+def generate_charts(
+    df: pd.DataFrame,
+    question: str = "",
+    output_dir: Path | None = None,
+) -> list[dict]:
+    """
+    Render the standard chart set for df.
+
+    output_dir: where to write PNGs. None => settings.charts_dir (legacy
+    default-tenant behavior). ChartAgent passes the current tenant's
+    charts dir so tenants never share chart files.
+    """
     charts = []
     numeric = df.select_dtypes(include=[np.number])
     categorical = df.select_dtypes(include=["object", "category"])
@@ -48,7 +62,7 @@ def generate_charts(df: pd.DataFrame, question: str = "") -> list[dict]:
         ax.plot(s[dcol], s[vcol], marker="o", linewidth=1.5)
         ax.set_title(f"{vcol} over {dcol}")
         ax.tick_params(axis="x", rotation=45)
-        charts.append({"type": "timeseries", "path": _save(fig, "ts")})
+        charts.append({"type": "timeseries", "path": _save(fig, "ts", output_dir)})
 
     # Bar chart for top categories
     if not categorical.empty and not numeric.empty:
@@ -58,21 +72,21 @@ def generate_charts(df: pd.DataFrame, question: str = "") -> list[dict]:
             fig, ax = plt.subplots(figsize=(10, 5))
             top.plot(kind="bar", ax=ax)
             ax.set_title(f"Top 10 {ccol} by {vcol}")
-            charts.append({"type": "bar", "path": _save(fig, "bar")})
+            charts.append({"type": "bar", "path": _save(fig, "bar", output_dir)})
 
     # Distribution
     if not numeric.empty:
         fig, ax = plt.subplots(figsize=(8, 5))
         sns.histplot(df[numeric.columns[0]].dropna(), kde=True, ax=ax)
         ax.set_title(f"Distribution of {numeric.columns[0]}")
-        charts.append({"type": "histogram", "path": _save(fig, "hist")})
+        charts.append({"type": "histogram", "path": _save(fig, "hist", output_dir)})
 
     # Correlation heatmap
     if len(numeric.columns) >= 2:
         fig, ax = plt.subplots(figsize=(8, 6))
         sns.heatmap(numeric.corr(), annot=True, fmt=".2f", cmap="coolwarm", ax=ax)
         ax.set_title("Correlation Matrix")
-        charts.append({"type": "heatmap", "path": _save(fig, "corr")})
+        charts.append({"type": "heatmap", "path": _save(fig, "corr", output_dir)})
 
     logger.info(f"Generated {len(charts)} charts")
     return charts

@@ -1,0 +1,88 @@
+﻿bi-agent
+├── .pytest_cache
+│   ├── v
+│   │   └── cache
+│   │       ├── lastfailed
+│   │       └── nodeids
+│   ├── .gitignore
+│   ├── CACHEDIR.TAG
+│   └── README.md
+├── .ruff_cache
+│   ├── 0.17.4
+│   │   ├── 14193546760253928520
+│   │   ├── 16461910462922586314
+│   │   ├── 5457663439270363485
+│   │   ├── 5801867351401722696
+│   │   └── 8677697940360135260
+│   ├── .gitignore
+│   └── CACHEDIR.TAG
+├── .vscode
+│   └── settings.json
+├── app
+│   ├── agents
+│   │   ├── __init__.py
+│   │   ├── analysis_agent.py
+│   │   ├── anomaly_agent.py
+│   │   ├── base_agent.py
+│   │   ├── chart_agent.py
+│   │   ├── critic_agent.py
+│   │   ├── intent_agent.py
+│   │   ├── planner_agent.py
+│   │   ├── report_agent.py
+│   │   ├── rootcause_agent.py
+│   │   └── sql_agent.py
+│   ├── analysis
+│   │   ├── __init__.py
+│   │   ├── anomaly.py
+│   │   ├── statistics.py
+│   │   └── trends.py
+│   ├── api
+│   │   ├── __init__.py
+│   │   ├── routes.py
+│   │   └── schemas.py
+│   ├── llm
+│   │   ├── __init__.py
+│   │   ├── client.py
+│   │   └── embeddings.py
+│   ├── orchestration
+│   │   ├── __init__.py
+│   │   ├── state.py
+│   │   └── workflow.py
+│   ├── utils
+│   │   ├── __init__.py
+│   │   ├── logger.py
+│   │   └── sql_safety.py
+│   ├── visualization
+│   │   ├── __init__.py
+│   │   └── charts.py
+│   └── __init__.py
+├── config
+│   ├── __init__.py
+│   ├── prompts.py
+│   └── settings.py
+├── ground_truth
+│   └── anomalies.json
+├── -p
+├── scripts
+│   ├── generate_dataset.py
+│   └── verify_scenarios.py
+├── tests
+│   ├── __init__.py
+│   ├── test_agents.py
+│   ├── test_report.py
+│   ├── test_sql_layer.py
+│   └── test_workflow.py
+├── .env
+├── .env.example
+├── .gitignore
+├── bi_agent.db
+├── check_key.py
+├── docker-compose.yml
+├── Dockerfile
+├── load_db.py
+├── main.py
+├── README.md
+├── requirements.txt
+├── test_csv_upload.py
+├── test_llm.py
+└── tree.txt

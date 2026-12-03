@@ -3,8 +3,8 @@ import re
 from datetime import UTC, datetime
 
 from app.agents.base_agent import BaseAgent
+from app.tenancy import current_tenant_id, registry
 from config.prompts import REPORT_PROMPT
-from config.settings import settings
 
 KNOWN_SCENARIOS = [
     {"id": "A1", "dimension": "region", "entity": "Region_A",
@@ -62,7 +62,6 @@ class ReportAgent(BaseAgent):
         report = self.llm.complete(prompt, temperature=0.3)
 
         # Deterministic rewrites of five sections (LLM cannot fabricate).
-        # Only ## Hypotheses to Investigate remains LLM-authored.
         report = self._replace_section(
             report, "## Observed Changes", self._rebuild_observed_changes(payload)
         )
@@ -80,9 +79,6 @@ class ReportAgent(BaseAgent):
             report, "## Known Limitations", self._rebuild_known_limitations(payload)
         )
 
-        # R5: derive confidence from the actual report+state and force
-        # the title to say the right thing (even if the LLM wrote a
-        # different value).
         validation = self._validate_report(report, payload)
         confidence = self._compute_confidence(state, payload, validation=validation)
         report = re.sub(
@@ -103,8 +99,10 @@ class ReportAgent(BaseAgent):
         if validation["passed"]:
             self.log(f"Report traceability: PASSED (confidence: {confidence})")
 
-        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-        out = settings.reports_dir / f"report_{ts}.md"
+        # Phase B2: reports go into the current tenant's directory.
+        # DEFAULT_TENANT_ID resolves to settings.reports_dir (unchanged).
+        tid = current_tenant_id()
+        out = registry.reports_dir(tid) / f"report_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}.md"
         out.write_text(report, encoding="utf-8")
 
         state["report"] = report
@@ -135,9 +133,7 @@ class ReportAgent(BaseAgent):
         return "medium"
 
     # ------------------------------------------------------------------
-    # Deterministic section rebuilds — every numeric section except
-    # Hypotheses to Investigate is rendered from the payload. Only the
-    # Hypotheses section remains LLM-authored, and it is optional.
+    # Deterministic section rebuilds
     # ------------------------------------------------------------------
     def _rebuild_observed_changes(self, payload: dict) -> str:
         lines = ["## Observed Changes"]
@@ -165,10 +161,6 @@ class ReportAgent(BaseAgent):
         return "\n".join(lines)
 
     def _rebuild_measured_drivers(self, payload: dict) -> str:
-        """
-        Deterministic Measured Drivers section, rendered from
-        payload["headline"]. Replaces whatever the LLM wrote.
-        """
         lines = ["## Measured Drivers"]
         h = payload.get("headline") or {}
         if not h:
@@ -206,11 +198,6 @@ class ReportAgent(BaseAgent):
         return "\n".join(lines)
 
     def _rebuild_driver_decomposition(self, payload: dict) -> str:
-        """
-        Deterministic Driver Decomposition section, rendered from
-        payload["headline"]["driver_decomposition"]. Replaces whatever
-        the LLM wrote.
-        """
         lines = ["## Driver Decomposition"]
         dd = (payload.get("headline") or {}).get("driver_decomposition")
         if not dd:
@@ -300,6 +287,7 @@ class ReportAgent(BaseAgent):
 
     def _build_verified_payload(self, state: dict) -> dict:
         payload = {
+            "tenant_id": state.get("tenant_id") or current_tenant_id(),
             "headline": None,
             "deltas": {},
             "root_causes": [],
@@ -562,9 +550,6 @@ class ReportAgent(BaseAgent):
     @staticmethod
     def _extract_payload_numbers(payload: dict) -> set:
         s = json.dumps(payload, default=str)
-        # Normalize comma-separated numbers so "347,241.06" becomes
-        # "347241.06" before regex extraction. Only matches commas
-        # between two digits, so JSON structural commas are untouched.
         s = re.sub(r"(?<=\d),(?=\d)", "", s)
 
         nums = set()
