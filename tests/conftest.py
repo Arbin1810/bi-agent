@@ -1,10 +1,8 @@
 """
-Phase B conftest. Additive only — no existing test in tests/ needs
-changing. Provides:
-  * temp_storage — a per-test isolated storage tree + tenant registry,
-    so tenancy tests never touch the real storage/tenants.db
+Phase B conftest. Additive only.
+
+  * temp_storage — per-test isolated storage tree + TenantRegistry
   * clean_tenant_scope — autouse, resets the contextvar between tests
-    so a failing test can't leak a scope into the next one
 """
 
 from __future__ import annotations
@@ -17,59 +15,61 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def clean_tenant_scope():
-    """
-    Autouse: force every test to start and end with no tenant scope
-    active. This makes the contextvar leak-proof regardless of test
-    order. No-op if the tenancy package hasn't been imported yet.
-    """
     try:
         from app.tenancy.context import DEFAULT_TENANT_ID, current_tenant_id, tenant_scope
     except ImportError:
         yield
         return
 
-    assert current_tenant_id() == DEFAULT_TENANT_ID, (
-        "contextvar polluted before test started"
-    )
+    assert current_tenant_id() == DEFAULT_TENANT_ID
     with tenant_scope(DEFAULT_TENANT_ID):
         yield
-    assert current_tenant_id() == DEFAULT_TENANT_ID, (
-        "test did not reset the tenant contextvar"
-    )
+    assert current_tenant_id() == DEFAULT_TENANT_ID
 
 
 @pytest.fixture
 def temp_storage(tmp_path, monkeypatch):
     """
-    Isolated storage tree + registry for tenancy tests. Monkeypatches
-    settings.storage_path so tenant dirs land under tmp_path.
+    Isolated storage tree + registry for tenancy tests.
 
-    Yields a small handle: {storage: Path, registry: TenantRegistry}.
+    Rebinds the `registry` name in EVERY module that did
+    `from app.tenancy.registry import registry` at import time.
+    Patching the source module alone is not sufficient because
+    `from X import Y` binds Y as a local name in the importer.
     """
-    try:
-        from app.tenancy.registry import TenantRegistry
-    except ImportError:
-        pytest.skip("app.tenancy not installed")
-
+    from app.tenancy.registry import TenantRegistry
     from config.settings import settings
 
     storage = tmp_path / "storage"
     storage.mkdir()
     monkeypatch.setattr(settings, "storage_path", str(storage), raising=False)
 
-    # Fresh registry backed by the temp DB
-    registry = TenantRegistry(db_path=storage / "tenants.db")
+    reg = TenantRegistry(db_path=storage / "tenants.db")
 
-    # Replace the module-level singleton so code under test sees it
+    # Patch every module that imported the registry by name.
     import app.tenancy.registry as registry_mod
-    monkeypatch.setattr(registry_mod, "registry", registry, raising=False)
+    monkeypatch.setattr(registry_mod, "registry", reg, raising=False)
 
-    yield {"storage": storage, "registry": registry}
+    import app.tenancy.config as config_mod
+    if hasattr(config_mod, "registry"):
+        monkeypatch.setattr(config_mod, "registry", reg, raising=False)
+
+    import app.tenancy.isolation as isolation_mod
+    if hasattr(isolation_mod, "registry"):
+        monkeypatch.setattr(isolation_mod, "registry", reg, raising=False)
+
+    import app.llm.usage as usage_mod
+    if hasattr(usage_mod, "registry"):
+        monkeypatch.setattr(usage_mod, "registry", reg, raising=False)
+
+    # llm.client has no `registry` import — it uses config/usage, which
+    # are now rebound above. Nothing else to patch there.
+
+    yield {"storage": storage, "registry": reg}
 
 
 @pytest.fixture
 def sample_df():
-    """A tiny transactions-shaped frame; deterministic, no LLM needed."""
     return pd.DataFrame({
         "transaction_id": ["T1", "T2", "T3", "T4"],
         "date": pd.to_datetime(["2026-07-15", "2026-07-20", "2026-08-10", "2026-08-15"]),

@@ -1,6 +1,4 @@
-"""Typed exceptions for tenancy. Never raise bare Exception for
-isolation violations — callers may want to distinguish isolation
-failures from other errors."""
+"""Typed exceptions for tenancy."""
 
 
 class TenantError(Exception):
@@ -12,10 +10,14 @@ class TenantNotFoundError(TenantError):
 
 
 class TenantIsolationError(TenantError):
-    """An operation tried to access data belonging to another tenant.
+    """An operation tried to access data belonging to another tenant."""
 
-    Raised when:
-      * a DataFrame passed to a tenant-scoped executor is not provenance-
-        stamped for the current tenant, OR
-      * code attempts to cross a tenant boundary via the contextvar.
+
+class TenantBudgetExceeded(TenantError):
+    """
+    A tenant's monthly LLM budget cap has been reached.
+
+    Raised by LLMClient.complete() before the underlying API call is
+    made, so no charge is incurred. Only raised when the tenant has a
+    non-None monthly_llm_budget_usd in its config.
     """

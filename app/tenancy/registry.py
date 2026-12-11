@@ -1,25 +1,5 @@
 """
-Tenant registry (Phase B1).
-
-Persists tenant metadata in storage/tenants.db (SQLite via SQLAlchemy
-2.0 core — no ORM dependency, no new pip package).
-
-Layout after B1:
-    storage/
-      tenants.db                     # this registry
-      tenants/
-        <tenant_id>/
-          data/
-            transactions.csv
-          reports/
-          charts/
-      reports/                       # legacy default-tenant dir, untouched
-      charts/                        # legacy default-tenant dir, untouched
-
-DEFAULT_TENANT_ID ("default") is a virtual tenant that maps to the
-legacy paths, so existing tests + verify_scenarios.py keep working
-without a migration. It is registered on first access but no
-directory is created for it — it uses data/transactions.csv directly.
+Tenant registry (Phase B1, extended in B4).
 """
 
 from __future__ import annotations
@@ -37,8 +17,8 @@ from sqlalchemy import (
     Table,
     Text,
     create_engine,
-    select,
     insert,
+    select,
     update,
 )
 from sqlalchemy.engine import Engine
@@ -62,12 +42,6 @@ def _validate_tenant_id(tenant_id: str) -> str:
 
 
 class TenantRegistry:
-    """
-    Registry of tenants. Thread-safe enough for the current
-    single-process pipeline: SQLAlchemy connections are created per
-    call, SQLite handles concurrent reads.
-    """
-
     def __init__(self, db_path: Path | None = None):
         self.db_path = db_path or (Path(settings.storage_path) / "tenants.db")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -93,11 +67,6 @@ class TenantRegistry:
         config: dict[str, Any] | None = None,
         provision_dirs: bool = True,
     ) -> dict:
-        """
-        Register a new tenant. Idempotent — if the tenant already
-        exists, returns it unchanged (does NOT overwrite display_name
-        or config; use update_config() for that).
-        """
         _validate_tenant_id(tenant_id)
         existing = self.get(tenant_id, raise_if_missing=False)
         if existing is not None:
@@ -144,24 +113,25 @@ class TenantRegistry:
 
     def list(self) -> list[dict]:
         with self.engine.connect() as conn:
-            rows = conn.execute(select(self._tenants).order_by(self._tenants.c.tenant_id)).mappings().all()
+            rows = conn.execute(
+                select(self._tenants).order_by(self._tenants.c.tenant_id)
+            ).mappings().all()
         return [self._row_to_dict(r) for r in rows]
 
     def exists(self, tenant_id: str) -> bool:
         return self.get(tenant_id, raise_if_missing=False) is not None
 
     # ------------------------------------------------------------------
-    # Paths (delegated to settings for the default-tenant exception)
+    # Paths
     # ------------------------------------------------------------------
     def data_dir(self, tenant_id: str) -> Path:
         if tenant_id == DEFAULT_TENANT_ID:
-            # Legacy path, no directory to create — points at data/
             return Path(settings.storage_path).parent / "data"
         return Path(settings.tenants_dir) / tenant_id / "data"
 
     def reports_dir(self, tenant_id: str) -> Path:
         if tenant_id == DEFAULT_TENANT_ID:
-            return settings.reports_dir  # untouched legacy
+            return settings.reports_dir
         p = Path(settings.tenants_dir) / tenant_id / "reports"
         p.mkdir(parents=True, exist_ok=True)
         return p
@@ -175,6 +145,14 @@ class TenantRegistry:
 
     def transactions_csv(self, tenant_id: str) -> Path:
         return self.data_dir(tenant_id) / "transactions.csv"
+
+    def usage_log(self, tenant_id: str) -> Path:
+        """Per-tenant append-only LLM usage log (B4)."""
+        base = Path(settings.tenants_dir) / tenant_id
+        if tenant_id == DEFAULT_TENANT_ID:
+            base = Path(settings.storage_path) / "_default_usage_parent"
+        base.mkdir(parents=True, exist_ok=True)
+        return base / "usage.jsonl"
 
     # ------------------------------------------------------------------
     # Internals

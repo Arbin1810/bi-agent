@@ -1,8 +1,21 @@
 import json
 
 from openai import OpenAI
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import (
+    retry,
+    retry_if_not_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
 
+from app.llm.pricing import estimate_cost
+from app.llm.usage import append_usage, monthly_cost
+from app.tenancy.config import get_tenant_config
+from app.tenancy.errors import (
+    TenantBudgetExceeded,
+    TenantIsolationError,
+    TenantNotFoundError,
+)
 from app.utils.logger import logger
 from config.settings import settings
 
@@ -16,23 +29,52 @@ class LLMClient:
         self.model = settings.openai_model
         self.is_local = bool(settings.openai_base_url)
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=2, max=10))
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(min=2, max=10),
+        # Tenancy errors are deterministic — retrying cannot fix them
+        # and would delay the caller by the full backoff schedule.
+        retry=retry_if_not_exception_type(
+            (TenantBudgetExceeded, TenantIsolationError, TenantNotFoundError)
+        ),
+        reraise=True,
+    )
     def complete(self, prompt: str, system: str = "", temperature: float = 0.1,
-                 max_tokens: int = 4096) -> str:
+                 max_tokens: int = 4096, *, tenant_id: str | None = None) -> str:
+        """
+        tenant_id: optional. When set, applies the tenant's model /
+        temperature / max_tokens overrides, enforces its monthly
+        budget, and writes one usage line. When None, behavior is
+        identical to pre-B4.
+        """
+        model = self.model
+        if tenant_id is not None:
+            cfg = get_tenant_config(tenant_id)
+            if cfg.model:
+                model = cfg.model
+            if cfg.temperature is not None:
+                temperature = cfg.temperature
+            if cfg.max_tokens is not None:
+                max_tokens = cfg.max_tokens
+
+            if cfg.monthly_llm_budget_usd is not None:
+                spent = monthly_cost(tenant_id)
+                if spent >= cfg.monthly_llm_budget_usd:
+                    raise TenantBudgetExceeded(
+                        f"Tenant {tenant_id!r} has spent ${spent:.4f} of "
+                        f"${cfg.monthly_llm_budget_usd:.2f} this month"
+                    )
+
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
 
-        logger.debug(f"LLM call: {len(prompt)} chars (local={self.is_local})")
+        logger.debug(f"LLM call: {len(prompt)} chars (local={self.is_local}, model={model})")
 
         if self.is_local:
-            # Ollama: bigger context + output. Do NOT pass response_format —
-            # some Ollama builds reject it, and its token accounting differs
-            # enough to truncate multi-object JSON. JSON strictness is
-            # enforced by the prompt instead.
             resp = self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 messages=messages,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -45,16 +87,31 @@ class LLMClient:
             )
         else:
             resp = self.client.chat.completions.create(
-                model=self.model,
+                model=model,
                 messages=messages,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 response_format={"type": "json_object"},
             )
+
+        if tenant_id is not None:
+            usage = getattr(resp, "usage", None)
+            pt = int(getattr(usage, "prompt_tokens", 0) or 0)
+            ct = int(getattr(usage, "completion_tokens", 0) or 0)
+            append_usage(
+                tenant_id=tenant_id,
+                model=model,
+                prompt_tokens=pt,
+                completion_tokens=ct,
+                cost_usd_estimate=estimate_cost(model, pt, ct),
+                kind="complete",
+            )
+
         return resp.choices[0].message.content
 
-    def complete_json(self, prompt: str, system: str = "", temperature: float = 0.1) -> dict:
-        raw = self.complete(prompt, system, temperature)
+    def complete_json(self, prompt: str, system: str = "", temperature: float = 0.1,
+                      *, tenant_id: str | None = None) -> dict:
+        raw = self.complete(prompt, system, temperature, tenant_id=tenant_id)
         parsed = self._try_parse(raw)
         if parsed is not None:
             return parsed
@@ -66,7 +123,8 @@ class LLMClient:
             "Do not include markdown fences or commentary.\n\n"
             f"BROKEN:\n{raw[:3000]}"
         )
-        raw2 = self.complete(repair_prompt, temperature=0.0, max_tokens=4096)
+        raw2 = self.complete(repair_prompt, temperature=0.0, max_tokens=4096,
+                             tenant_id=tenant_id)
         parsed2 = self._try_parse(raw2)
         if parsed2 is not None:
             return parsed2
