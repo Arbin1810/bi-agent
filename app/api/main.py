@@ -1,8 +1,10 @@
 """
-FastAPI app factory (Phase C1 + C2 + C3).
+FastAPI app factory (Phase C1 + C2 + C3 + C4).
 """
 
 from __future__ import annotations
+
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,11 +14,21 @@ from app.api.errors import register_exception_handlers
 from app.api.middleware import RequestIDMiddleware
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    """Startup: nothing to do (worker is a module-level singleton).
+    Shutdown: wait for in-flight jobs so results are persisted."""
+    yield
+    from app.api.worker import worker
+    worker.shutdown()
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Autonomous BI Agent",
-        version="2.1.0",
+        version="2.2.0",
         description="Multi-tenant business intelligence pipeline.",
+        lifespan=_lifespan,
     )
 
     app.add_middleware(
@@ -34,15 +46,15 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok", "version": app.version}
 
-    # C2: tenant routes (auth-gated).
     from app.api.tenants import router as tenants_router
     app.include_router(tenants_router, prefix="/api/v1")
 
-    # C3: analysis routes (auth-gated, canonical path).
     from app.api.analysis import router as analysis_router
     app.include_router(analysis_router, prefix="/api/v1")
 
-    # Legacy routes — now auth-gated in C3.
+    from app.api.jobs import router as jobs_router
+    app.include_router(jobs_router, prefix="/api/v1")
+
     from app.api.routes import router as legacy_router
     app.include_router(legacy_router, prefix="/api/v1")
 

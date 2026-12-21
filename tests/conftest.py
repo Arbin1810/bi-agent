@@ -1,8 +1,9 @@
 """
-Phase B conftest. Additive only.
+Phase B conftest, extended in C4.
 
-  * temp_storage — per-test isolated storage tree + TenantRegistry,
-    with `registry` rebound in every module that imported it by name
+  * temp_storage — per-test isolated storage tree + TenantRegistry
+    + JobStore, with singletons rebound in every module that imported
+    them by name
   * clean_tenant_scope — autouse, resets the contextvar between tests
 """
 
@@ -29,16 +30,11 @@ def clean_tenant_scope():
 @pytest.fixture
 def temp_storage(tmp_path, monkeypatch):
     """
-    Isolated storage tree + registry for tenancy/API tests.
+    Isolated storage tree + registry + job_store for tenancy/API tests.
 
-    Rebinds `registry` in EVERY module that did
-    `from app.tenancy... import registry` (or `from app.tenancy import
-    registry`) at import time. Patching the source module alone is not
-    sufficient — `from X import Y` binds Y as a local name in the
-    importer, so each consumer must be rebound explicitly.
-
-    If you add a new module that imports `registry` by name, add it
-    to the rebind list below.
+    Rebinds `registry`, `job_store`, and `worker` in EVERY module that
+    imported them by name. `from X import Y` binds Y as a local name
+    in the importer, so each consumer must be rebound explicitly.
     """
     from app.tenancy.registry import TenantRegistry
     from config.settings import settings
@@ -49,14 +45,19 @@ def temp_storage(tmp_path, monkeypatch):
 
     reg = TenantRegistry(db_path=storage / "tenants.db")
 
-    def _rebind(mod_name: str) -> None:
+    # Fresh JobStore backed by the temp dir
+    from app.api.job_store import JobStore
+    jstore = JobStore(db_path=storage / "jobs.db")
+
+    def _rebind(mod_name: str, attr: str, value) -> None:
         try:
-            mod = __import__(mod_name, fromlist=["registry"])
+            mod = __import__(mod_name, fromlist=[attr])
         except ImportError:
             return
-        if hasattr(mod, "registry"):
-            monkeypatch.setattr(mod, "registry", reg, raising=False)
+        if hasattr(mod, attr):
+            monkeypatch.setattr(mod, attr, value, raising=False)
 
+    # registry consumers
     for mod_name in (
         "app.tenancy.registry",
         "app.tenancy.config",
@@ -64,11 +65,30 @@ def temp_storage(tmp_path, monkeypatch):
         "app.llm.usage",
         "app.api.auth",
         "app.api.tenants",
-        "app.api.analysis",   # C3
+        "app.api.analysis",
+        "app.api.jobs",
     ):
-        _rebind(mod_name)
+        _rebind(mod_name, "registry", reg)
 
-    yield {"storage": storage, "registry": reg}
+    # job_store consumers (C4)
+    for mod_name in (
+        "app.api.job_store",
+        "app.api.jobs",
+        "app.api.worker",
+    ):
+        _rebind(mod_name, "job_store", jstore)
+
+    # worker: swap the singleton for a fresh instance so a previous
+    # test's shutdown flag or leftover pool doesn't leak in.
+    try:
+        import app.api.worker as worker_mod
+        if hasattr(worker_mod, "worker"):
+            new_worker = worker_mod.JobWorker()
+            monkeypatch.setattr(worker_mod, "worker", new_worker, raising=False)
+    except ImportError:
+        pass
+
+    yield {"storage": storage, "registry": reg, "job_store": jstore}
 
 
 @pytest.fixture

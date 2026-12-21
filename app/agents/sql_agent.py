@@ -19,16 +19,14 @@ class SQLAgent(BaseAgent):
         self.log("Generating SQL investigation plan")
 
         if state.get("dataframe") is not None:
-            # Phase B2: reject a cross-tenant DataFrame before any query
-            # runs. Non-strict mode: unstamped frames are allowed under
-            # the current tenant scope (existing tests + legacy path),
-            # but a frame explicitly stamped for another tenant raises.
+            # Phase B2: reject a cross-tenant DataFrame before any query runs.
             assert_dataframe_belongs_to_tenant(state["dataframe"], strict_fingerprint=False)
             executor = DataFrameSQLExecutor(state["dataframe"], table_name="transactions")
             state["_executor"] = executor
             dialect = "sqlite"
         elif db.engine is not None:
-            state["_executor"] = db
+            executor = db
+            state["_executor"] = executor
             dialect = db.dialect
         else:
             self.log("No data source")

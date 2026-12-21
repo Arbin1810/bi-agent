@@ -21,8 +21,6 @@ class QueryResponse(BaseModel):
     error: str | None = None
 
 
-# ---- Phase C1 additions ----
-
 class HealthResponse(BaseModel):
     status: str
     version: str
@@ -39,13 +37,26 @@ class ErrorEnvelope(BaseModel):
     error: ErrorDetail
 
 
-# ---- Phase C3 additions ----
-
 class AnalyzeResponse(QueryResponse):
-    """
-    /api/v1/analyze response. Same shape as QueryResponse plus:
-      * tenant_id — which tenant the analysis ran for
-      * uploaded_file — the name of the uploaded CSV, if any
-    """
     tenant_id: str
     uploaded_file: str | None = None
+
+
+# ---- Phase C4 additions ----
+
+class JobSubmitResponse(BaseModel):
+    job_id: str
+    status: str
+    created_at: str
+
+
+class JobStatusResponse(BaseModel):
+    job_id: str
+    tenant_id: str
+    status: str
+    question: str
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    result: dict | None = None
+    error: str | None = None
