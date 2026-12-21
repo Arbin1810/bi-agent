@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -19,3 +18,21 @@ class QueryResponse(BaseModel):
     report_path: str | None = None
     trace: list[str] = []
     error: str | None = None
+
+
+# ---- Phase C1 additions ----
+
+class HealthResponse(BaseModel):
+    status: str
+    version: str
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+    request_id: str
+    detail: list | dict | None = None
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorDetail

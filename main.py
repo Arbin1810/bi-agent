@@ -1,22 +1,14 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+"""
+Project entrypoint. Re-exports the FastAPI app built by
+app.api.main.create_app() so both of these work:
 
-from app.api.routes import router
+    uvicorn main:app --reload
+    uvicorn app.api.main:create_app --factory --reload
+"""
 
-app = FastAPI(title="Autonomous BI Agent", version="1.0.0")
+from app.api.main import create_app
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(router, prefix="/api/v1")
-
-@app.get("/health")
-def health():
-    return {"status": "ok"}
+app = create_app()
 
 if __name__ == "__main__":
     import uvicorn
