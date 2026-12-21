@@ -1,18 +1,11 @@
 """
-FastAPI app factory (Phase C1).
+FastAPI app factory (Phase C1 + C2).
 
-create_app() is the single place the app is assembled: middleware,
-exception handlers, routers. Both entrypoints use it:
+create_app() assembles: middleware (CORS, RequestID, RequestTenant),
+exception handlers, routers.
 
     uvicorn app.api.main:create_app --factory --reload
-    uvicorn main:app --reload                (root main.py re-exports it)
-
-Routers registered here:
-    /health              — C1
-    /api/v1/...          — existing routes (app.api.routes.router)
-    /api/v1/...          — tenant + auth routes (C2+, added later)
-
-No business logic lives in this file. It wires things together.
+    uvicorn main:app --reload
 """
 
 from __future__ import annotations
@@ -20,6 +13,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.auth import RequestTenantMiddleware
 from app.api.errors import register_exception_handlers
 from app.api.middleware import RequestIDMiddleware
 
@@ -31,8 +25,9 @@ def create_app() -> FastAPI:
         description="Multi-tenant business intelligence pipeline.",
     )
 
-    # Middleware — order matters: CORS outermost so preflight works,
-    # RequestID next so every handler sees request.state.request_id.
+    # Middleware order: CORS outer, RequestID, then RequestTenant
+    # innermost (so request.state.request_id exists when RequestTenant
+    # runs, and CORS headers are added on every response).
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -40,19 +35,19 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.add_middleware(RequestIDMiddleware)
+    app.add_middleware(RequestTenantMiddleware)
 
-    # Error envelope for every exception class.
     register_exception_handlers(app)
 
-    # Health check — defined here (tiny, no separate router file).
     @app.get("/health", tags=["health"])
     def health():
         return {"status": "ok", "version": app.version}
 
-    # Existing routes — untouched, same prefix as before.
-    # Deferred import: routes.py imports workflow at module level, and
-    # we want the app factory importable without loading the whole
-    # pipeline (matters for tests).
+    # Tenant-aware routes (C2). Auth via Depends(get_current_tenant).
+    from app.api.tenants import router as tenants_router
+    app.include_router(tenants_router, prefix="/api/v1")
+
+    # Legacy routes — public until C3 gates them.
     from app.api.routes import router as legacy_router
     app.include_router(legacy_router, prefix="/api/v1")
 

@@ -1,13 +1,12 @@
 """
 Phase B conftest. Additive only.
 
-  * temp_storage — per-test isolated storage tree + TenantRegistry
+  * temp_storage — per-test isolated storage tree + TenantRegistry,
+    with `registry` rebound in every module that imported it by name
   * clean_tenant_scope — autouse, resets the contextvar between tests
 """
 
 from __future__ import annotations
-
-from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -30,12 +29,16 @@ def clean_tenant_scope():
 @pytest.fixture
 def temp_storage(tmp_path, monkeypatch):
     """
-    Isolated storage tree + registry for tenancy tests.
+    Isolated storage tree + registry for tenancy/API tests.
 
-    Rebinds the `registry` name in EVERY module that did
-    `from app.tenancy.registry import registry` at import time.
-    Patching the source module alone is not sufficient because
-    `from X import Y` binds Y as a local name in the importer.
+    Rebinds `registry` in EVERY module that did
+    `from app.tenancy... import registry` (or `from app.tenancy import
+    registry`) at import time. Patching the source module alone is not
+    sufficient — `from X import Y` binds Y as a local name in the
+    importer, so each consumer must be rebound explicitly.
+
+    If you add a new module that imports `registry` by name, add it
+    to the rebind list below.
     """
     from app.tenancy.registry import TenantRegistry
     from config.settings import settings
@@ -46,24 +49,25 @@ def temp_storage(tmp_path, monkeypatch):
 
     reg = TenantRegistry(db_path=storage / "tenants.db")
 
-    # Patch every module that imported the registry by name.
-    import app.tenancy.registry as registry_mod
-    monkeypatch.setattr(registry_mod, "registry", reg, raising=False)
+    # Rebinding helper: patch `registry` in a module only if it's there.
+    def _rebind(mod_name: str) -> None:
+        try:
+            mod = __import__(mod_name, fromlist=["registry"])
+        except ImportError:
+            return
+        if hasattr(mod, "registry"):
+            monkeypatch.setattr(mod, "registry", reg, raising=False)
 
-    import app.tenancy.config as config_mod
-    if hasattr(config_mod, "registry"):
-        monkeypatch.setattr(config_mod, "registry", reg, raising=False)
-
-    import app.tenancy.isolation as isolation_mod
-    if hasattr(isolation_mod, "registry"):
-        monkeypatch.setattr(isolation_mod, "registry", reg, raising=False)
-
-    import app.llm.usage as usage_mod
-    if hasattr(usage_mod, "registry"):
-        monkeypatch.setattr(usage_mod, "registry", reg, raising=False)
-
-    # llm.client has no `registry` import — it uses config/usage, which
-    # are now rebound above. Nothing else to patch there.
+    # Modules that import the registry by name. Keep this list current.
+    for mod_name in (
+        "app.tenancy.registry",
+        "app.tenancy.config",
+        "app.tenancy.isolation",
+        "app.llm.usage",
+        "app.api.auth",       # C2: RequestTenantMiddleware reads registry
+        "app.api.tenants",    # C2: /tenants/me route reads registry
+    ):
+        _rebind(mod_name)
 
     yield {"storage": storage, "registry": reg}
 

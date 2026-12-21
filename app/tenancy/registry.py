@@ -1,5 +1,5 @@
 """
-Tenant registry (Phase B1, extended in B4).
+Tenant registry (Phase B1, extended in B4 for config, C2 for API keys).
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Engine
 
+from app.tenancy.api_keys import generate_key, hash_key
 from app.tenancy.context import DEFAULT_TENANT_ID
 from app.tenancy.errors import TenantNotFoundError
 from app.utils.logger import logger
@@ -54,11 +55,20 @@ class TenantRegistry:
             Column("created_at", String(32), nullable=False),
             Column("config_json", Text, nullable=False, default="{}"),
         )
+        self._api_keys = Table(
+            "api_keys", self._metadata,
+            Column("key_id", String(32), primary_key=True),
+            Column("tenant_id", String(64), nullable=False),
+            Column("key_hash", String(64), nullable=False, unique=True),
+            Column("label", String(128), nullable=False, default=""),
+            Column("created_at", String(32), nullable=False),
+            Column("revoked_at", String(32), nullable=True),
+        )
         self._metadata.create_all(self.engine)
         self._ensure_default_tenant()
 
     # ------------------------------------------------------------------
-    # Write
+    # Tenant write
     # ------------------------------------------------------------------
     def create(
         self,
@@ -77,7 +87,7 @@ class TenantRegistry:
         row = {
             "tenant_id": tenant_id,
             "display_name": display_name or tenant_id,
-            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "created_at": datetime.now(UTC).isoformat(timespec="microseconds"),
             "config_json": json.dumps(config or {}),
         }
         with self.engine.begin() as conn:
@@ -98,7 +108,7 @@ class TenantRegistry:
         return self.get(tenant_id)
 
     # ------------------------------------------------------------------
-    # Read
+    # Tenant read
     # ------------------------------------------------------------------
     def get(self, tenant_id: str, raise_if_missing: bool = True) -> dict | None:
         with self.engine.connect() as conn:
@@ -120,6 +130,84 @@ class TenantRegistry:
 
     def exists(self, tenant_id: str) -> bool:
         return self.get(tenant_id, raise_if_missing=False) is not None
+
+    # ------------------------------------------------------------------
+    # API keys (Phase C2)
+    # ------------------------------------------------------------------
+    def issue_key(self, tenant_id: str, label: str = "") -> dict:
+        """
+        Generate and store a new API key for tenant_id. Returns:
+            {"key_id", "tenant_id", "label", "created_at", "plaintext"}
+        `plaintext` is present ONLY in this return value — the caller
+        must deliver it to the user; it is never recoverable after.
+        """
+        self.get(tenant_id)  # raise TenantNotFoundError if missing
+        plaintext, key_hash = generate_key()
+        key_id = plaintext[-8:]  # last 8 chars of plaintext; unique enough for display
+        row = {
+            "key_id": key_id,
+            "tenant_id": tenant_id,
+            "key_hash": key_hash,
+            "label": label,
+            "created_at": datetime.now(UTC).isoformat(timespec="microseconds"),
+            "revoked_at": None,
+        }
+        with self.engine.begin() as conn:
+            conn.execute(insert(self._api_keys).values(**row))
+        logger.info(f"[api_keys] issued key {key_id} for tenant {tenant_id!r}")
+        return {**row, "plaintext": plaintext}
+
+    def resolve_key(self, plaintext: str) -> str | None:
+        """
+        Return the tenant_id for a valid, non-revoked key, else None.
+        Never raises. Uses hash lookup — the plaintext key never
+        reaches the DB.
+        """
+        if not plaintext:
+            return None
+        digest = hash_key(plaintext)
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(self._api_keys)
+                .where(self._api_keys.c.key_hash == digest)
+            ).mappings().first()
+        if row is None or row.get("revoked_at") is not None:
+            return None
+        return row["tenant_id"]
+
+    def revoke_key(self, key_id: str) -> bool:
+        """Mark a key revoked. Returns True if a live key was revoked."""
+        now = datetime.now(UTC).isoformat(timespec="microseconds")
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                update(self._api_keys)
+                .where(self._api_keys.c.key_id == key_id)
+                .where(self._api_keys.c.revoked_at.is_(None))
+                .values(revoked_at=now)
+            )
+        revoked = result.rowcount > 0
+        if revoked:
+            logger.info(f"[api_keys] revoked key {key_id}")
+        return revoked
+
+    def list_keys(self, tenant_id: str, include_revoked: bool = False) -> list[dict]:
+        """List key metadata for a tenant. Never includes the hash."""
+        stmt = select(self._api_keys).where(self._api_keys.c.tenant_id == tenant_id)
+        if not include_revoked:
+            stmt = stmt.where(self._api_keys.c.revoked_at.is_(None))
+        stmt = stmt.order_by(self._api_keys.c.created_at.desc())
+        with self.engine.connect() as conn:
+            rows = conn.execute(stmt).mappings().all()
+        return [
+            {
+                "key_id": r["key_id"],
+                "tenant_id": r["tenant_id"],
+                "label": r["label"],
+                "created_at": r["created_at"],
+                "revoked_at": r["revoked_at"],
+            }
+            for r in rows
+        ]
 
     # ------------------------------------------------------------------
     # Paths
@@ -147,7 +235,6 @@ class TenantRegistry:
         return self.data_dir(tenant_id) / "transactions.csv"
 
     def usage_log(self, tenant_id: str) -> Path:
-        """Per-tenant append-only LLM usage log (B4)."""
         base = Path(settings.tenants_dir) / tenant_id
         if tenant_id == DEFAULT_TENANT_ID:
             base = Path(settings.storage_path) / "_default_usage_parent"

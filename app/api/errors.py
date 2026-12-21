@@ -1,15 +1,5 @@
 """
-Uniform error envelope + exception handlers (Phase C1).
-
-Every error response — validation, HTTP, or application — returns the
-same JSON shape:
-
-    {"error": {"code": "<machine_code>",
-               "message": "<human message>",
-               "request_id": "<id>",
-               "detail": <optional extra>}}
-
-Handlers are registered in app/api/main.py::create_app().
+Uniform error envelope + exception handlers (Phase C1 + C2).
 """
 
 from __future__ import annotations
@@ -19,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.auth import AuthError
 from app.tenancy.errors import (
     TenantBudgetExceeded,
     TenantIsolationError,
@@ -40,7 +31,12 @@ def _request_id(request: Request) -> str:
 
 
 def register_exception_handlers(app: FastAPI) -> None:
-    """Attach every handler to the app. Called from create_app()."""
+    @app.exception_handler(AuthError)
+    async def _auth(request: Request, exc: AuthError):
+        return JSONResponse(
+            status_code=exc.status,
+            content=_envelope(exc.code, exc.message, _request_id(request)),
+        )
 
     @app.exception_handler(TenantNotFoundError)
     async def _tenant_not_found(request: Request, exc: TenantNotFoundError):
@@ -86,11 +82,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def _http(request: Request, exc: StarletteHTTPException):
         return JSONResponse(
             status_code=exc.status_code,
-            content=_envelope(
-                "http_error",
-                str(exc.detail),
-                _request_id(request),
-            ),
+            content=_envelope("http_error", str(exc.detail), _request_id(request)),
         )
 
     @app.exception_handler(Exception)
