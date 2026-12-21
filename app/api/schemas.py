@@ -42,8 +42,6 @@ class AnalyzeResponse(QueryResponse):
     uploaded_file: str | None = None
 
 
-# ---- Phase C4 additions ----
-
 class JobSubmitResponse(BaseModel):
     job_id: str
     status: str
@@ -60,3 +58,19 @@ class JobStatusResponse(BaseModel):
     finished_at: str | None = None
     result: dict | None = None
     error: str | None = None
+
+
+# ---- Phase C5 additions ----
+
+class ArtifactMeta(BaseModel):
+    name: str
+    size_bytes: int
+    modified_at: float
+    download_url: str
+
+
+class ArtifactListResponse(BaseModel):
+    items: list[ArtifactMeta]
+    total: int
+    limit: int
+    offset: int

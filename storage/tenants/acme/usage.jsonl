@@ -1,2 +1,2 @@
-{"ts": "2026-12-21T07:08:52.726+00:00", "tenant_id": "acme", "model": "gpt-4o-mini", "prompt_tokens": 10, "completion_tokens": 5, "cost_usd_estimate": 4.5e-06, "kind": "complete"}
-{"ts": "2026-12-21T07:08:52.728+00:00", "tenant_id": "acme", "model": "gpt-4o-mini", "prompt_tokens": 10, "completion_tokens": 5, "cost_usd_estimate": 4.5e-06, "kind": "complete"}
+{"ts": "2026-12-21T08:08:54.330+00:00", "tenant_id": "acme", "model": "gpt-4o-mini", "prompt_tokens": 10, "completion_tokens": 5, "cost_usd_estimate": 4.5e-06, "kind": "complete"}
+{"ts": "2026-12-21T08:08:54.331+00:00", "tenant_id": "acme", "model": "gpt-4o-mini", "prompt_tokens": 10, "completion_tokens": 5, "cost_usd_estimate": 4.5e-06, "kind": "complete"}

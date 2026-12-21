@@ -1,5 +1,5 @@
 """
-FastAPI app factory (Phase C1 + C2 + C3 + C4).
+FastAPI app factory (Phase C1 + C2 + C3 + C4 + C5).
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ async def _lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Autonomous BI Agent",
-        version="2.2.0",
+        version="2.3.0",
         description="Multi-tenant business intelligence pipeline.",
         lifespan=_lifespan,
     )
@@ -54,6 +54,9 @@ def create_app() -> FastAPI:
 
     from app.api.jobs import router as jobs_router
     app.include_router(jobs_router, prefix="/api/v1")
+
+    from app.api.artifacts import router as artifacts_router
+    app.include_router(artifacts_router, prefix="/api/v1")
 
     from app.api.routes import router as legacy_router
     app.include_router(legacy_router, prefix="/api/v1")
