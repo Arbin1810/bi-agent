@@ -1,12 +1,13 @@
 """
-Phase C2 — API-key auth + tenant resolution tests.
+Phase C2 + C3 — API-key auth + tenant resolution + gated legacy routes.
 
 Proves:
   * valid key resolves to the right tenant and sets the contextvar
   * missing / malformed / unknown / revoked key → 401 with envelope
   * multiple keys per tenant; revocation of one keeps others alive
   * /api/v1/tenants/me requires auth
-  * the two legacy routes stay public (Option A)
+  * C3: legacy /query and /query-with-files are now auth-gated
+  * /health stays public
   * auth does not leak the tenant id or key in error messages
 """
 
@@ -14,6 +15,8 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+
+from tests.test_workflow import mock_responses  # noqa: F401 — fixture used by name
 
 
 @pytest.fixture
@@ -200,7 +203,7 @@ def test_contextvar_resets_after_authenticated_request(app_and_keys):
 
 
 # ----------------------------------------------------------------------
-# Option A: legacy routes stay public
+# Public vs gated routes
 # ----------------------------------------------------------------------
 def test_health_stays_public(app_and_keys):
     c = app_and_keys["client"]
@@ -208,16 +211,38 @@ def test_health_stays_public(app_and_keys):
     assert r.status_code == 200
 
 
-def test_legacy_query_route_is_still_public_in_c2(app_and_keys):
+# ----------------------------------------------------------------------
+# C3: legacy routes are now gated (was Option A in C2)
+# ----------------------------------------------------------------------
+def test_legacy_query_route_is_gated_in_c3(app_and_keys):
     """
-    Option A — C2 does not gate the pre-existing /api/v1/query route.
-    A POST with an empty body must reach the route and fail validation
-    (422), NOT fail auth (401). That's the proof auth is opt-in for
-    C2 and the legacy routes are untouched.
+    C3 gates the pre-existing /api/v1/query route. A POST with an
+    empty body and no Authorization header must now 401 (auth), NOT
+    422 (validation).
     """
     c = app_and_keys["client"]
     r = c.post("/api/v1/query", json={})
-    assert r.status_code == 422  # validation, not auth
+    assert r.status_code == 401
+    assert r.json()["error"]["code"] == "auth_missing"
+
+
+def test_legacy_query_route_works_with_a_valid_key(app_and_keys, mock_responses):
+    """
+    With a valid key, the route reaches its handler (auth passes).
+    The response may fail later in the pipeline but must not be
+    401/403.
+
+    mock_responses swaps llm.complete / llm.complete_json for canned
+    data so this test runs the pipeline wiring in ~2s instead of
+    hitting Ollama for minutes.
+    """
+    c = app_and_keys["client"]
+    r = c.post(
+        "/api/v1/query",
+        json={"question": "q"},
+        headers={"Authorization": f"Bearer {app_and_keys['acme_key']}"},
+    )
+    assert r.status_code not in (401, 403)
 
 
 # ----------------------------------------------------------------------

@@ -49,7 +49,6 @@ def temp_storage(tmp_path, monkeypatch):
 
     reg = TenantRegistry(db_path=storage / "tenants.db")
 
-    # Rebinding helper: patch `registry` in a module only if it's there.
     def _rebind(mod_name: str) -> None:
         try:
             mod = __import__(mod_name, fromlist=["registry"])
@@ -58,14 +57,14 @@ def temp_storage(tmp_path, monkeypatch):
         if hasattr(mod, "registry"):
             monkeypatch.setattr(mod, "registry", reg, raising=False)
 
-    # Modules that import the registry by name. Keep this list current.
     for mod_name in (
         "app.tenancy.registry",
         "app.tenancy.config",
         "app.tenancy.isolation",
         "app.llm.usage",
-        "app.api.auth",       # C2: RequestTenantMiddleware reads registry
-        "app.api.tenants",    # C2: /tenants/me route reads registry
+        "app.api.auth",
+        "app.api.tenants",
+        "app.api.analysis",   # C3
     ):
         _rebind(mod_name)
 

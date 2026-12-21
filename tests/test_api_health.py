@@ -8,7 +8,7 @@ Proves:
   * the app factory is importable without a live LLM (no pipeline
     import at module load)
 
-No LLM calls. Fast (~50ms).
+No LLM calls. Fast.
 """
 
 from __future__ import annotations
@@ -106,16 +106,28 @@ def test_app_factory_importable_without_pipeline():
 
 
 # ----------------------------------------------------------------------
-# Validation envelope (routes it touches — 422 from FastAPI validation)
+# Validation envelope
 # ----------------------------------------------------------------------
-def test_validation_error_uses_envelope(client):
+def test_validation_error_uses_envelope(temp_storage):
     """
-    The /api/v1/query route exists (from app.api.routes). Sending an
-    empty body should trigger FastAPI's 422, which our handler wraps
-    in the error envelope.
+    C3 gated /api/v1/query behind auth. To reach the 422 validation
+    path (empty body), send a VALID key so auth passes, then an empty
+    JSON body so FastAPI's schema validation fails and our handler
+    wraps the error in the envelope.
     """
-    r = client.post("/api/v1/query", json={})
-    assert r.status_code == 422
+    reg = temp_storage["registry"]
+    reg.create("default", display_name="Default tenant", provision_dirs=False)
+    key = reg.issue_key("default", label="validation-test")["plaintext"]
+
+    from app.api.main import create_app
+    c = TestClient(create_app())
+
+    r = c.post(
+        "/api/v1/query",
+        json={},
+        headers={"Authorization": f"Bearer {key}"},
+    )
+    assert r.status_code == 422, r.text
     body = r.json()
     assert "error" in body
     assert body["error"]["code"] == "validation_error"

@@ -5,6 +5,7 @@ class QueryRequest(BaseModel):
     question: str
     use_database: bool = True
 
+
 class QueryResponse(BaseModel):
     question: str
     intent: dict | None = None
@@ -36,3 +37,15 @@ class ErrorDetail(BaseModel):
 
 class ErrorEnvelope(BaseModel):
     error: ErrorDetail
+
+
+# ---- Phase C3 additions ----
+
+class AnalyzeResponse(QueryResponse):
+    """
+    /api/v1/analyze response. Same shape as QueryResponse plus:
+      * tenant_id — which tenant the analysis ran for
+      * uploaded_file — the name of the uploaded CSV, if any
+    """
+    tenant_id: str
+    uploaded_file: str | None = None

@@ -1,11 +1,5 @@
 """
-FastAPI app factory (Phase C1 + C2).
-
-create_app() assembles: middleware (CORS, RequestID, RequestTenant),
-exception handlers, routers.
-
-    uvicorn app.api.main:create_app --factory --reload
-    uvicorn main:app --reload
+FastAPI app factory (Phase C1 + C2 + C3).
 """
 
 from __future__ import annotations
@@ -21,13 +15,10 @@ from app.api.middleware import RequestIDMiddleware
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Autonomous BI Agent",
-        version="2.0.0",
+        version="2.1.0",
         description="Multi-tenant business intelligence pipeline.",
     )
 
-    # Middleware order: CORS outer, RequestID, then RequestTenant
-    # innermost (so request.state.request_id exists when RequestTenant
-    # runs, and CORS headers are added on every response).
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -43,11 +34,15 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok", "version": app.version}
 
-    # Tenant-aware routes (C2). Auth via Depends(get_current_tenant).
+    # C2: tenant routes (auth-gated).
     from app.api.tenants import router as tenants_router
     app.include_router(tenants_router, prefix="/api/v1")
 
-    # Legacy routes — public until C3 gates them.
+    # C3: analysis routes (auth-gated, canonical path).
+    from app.api.analysis import router as analysis_router
+    app.include_router(analysis_router, prefix="/api/v1")
+
+    # Legacy routes — now auth-gated in C3.
     from app.api.routes import router as legacy_router
     app.include_router(legacy_router, prefix="/api/v1")
 
